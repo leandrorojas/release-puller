@@ -425,6 +425,12 @@ def _notify_error(monkeypatch, exc, token="SECRET"):
     return str(exc_info.value)
 
 
+def test_notify_bad_base_url_does_not_leak_token():
+    with pytest.raises(RuntimeError) as exc:
+        rp.notify("SECRET", "42", "o/a", "v2", "api.telegram.org")
+    assert str(exc.value) == "Telegram request failed: ValueError"
+
+
 def test_notify_non_http_error_does_not_leak_token(monkeypatch):
     msg = _notify_error(monkeypatch, http.client.InvalidURL("bad '/botSECRET/sendMessage'"))
     assert msg == "Telegram request failed: InvalidURL"

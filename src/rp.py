@@ -109,8 +109,8 @@ def notify(bot_token: str, chat_id: str, slug: str, tag: str, base_url: str = TE
     data = urllib.parse.urlencode(
         {"chat_id": chat_id, "text": f"[{slug}] new release synced: {tag}"}
     ).encode()
-    req = urllib.request.Request(f"{base_url.rstrip('/')}/bot{bot_token}/sendMessage", data=data)
     try:
+        req = urllib.request.Request(f"{base_url.rstrip('/')}/bot{bot_token}/sendMessage", data=data)
         with urllib.request.urlopen(req, timeout=30):
             pass
     except urllib.error.HTTPError as e:
