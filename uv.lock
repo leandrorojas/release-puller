@@ -70,7 +70,7 @@ wheels = [
 
 [[package]]
 name = "release-puller"
-version = "0.0.3"
+version = "0.1.0"
 source = { virtual = "." }
 
 [package.dev-dependencies]

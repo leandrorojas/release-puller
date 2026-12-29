@@ -17,7 +17,7 @@ REAL_SYNC_REPO = rp.sync_repo
 def world(monkeypatch, tmp_path):
     """Fake GitHub/git/Telegram/healthchecks. Tests set `latest` and `current` per slug."""
     state = {"latest": {}, "current": {}, "api_errors": set(), "git_errors": set(),
-             "notify_error": False, "pings": []}
+             "notify_error": False, "pings": [], "ping_targets": []}
 
     def get_latest_release(owner, repo, token=None):
         slug = f"{owner}/{repo}"
@@ -32,13 +32,14 @@ def world(monkeypatch, tmp_path):
         if any(slug in github_url for slug in state["git_errors"]):
             raise subprocess.CalledProcessError(128, ["git", "checkout", tag], stderr="fatal: bad tag")
 
-    def notify(bot_token, chat_id, slug, tag):
+    def notify(bot_token, chat_id, slug, tag, base_url=None):
         if state["notify_error"]:
             raise RuntimeError("telegram down")
 
-    def ping_healthchecks(uuid, suffix="", body=""):
+    def ping_healthchecks(uuid, suffix="", body="", base_url=None, max_body=None):
         if uuid:
             state["pings"].append((uuid, suffix, body))
+            state["ping_targets"].append((base_url, max_body))
 
     monkeypatch.setattr(rp, "get_latest_release", get_latest_release)
     monkeypatch.setattr(rp, "get_current_tag", get_current_tag)
@@ -46,6 +47,7 @@ def world(monkeypatch, tmp_path):
     monkeypatch.setattr(rp, "notify", notify)
     monkeypatch.setattr(rp, "ping_healthchecks", ping_healthchecks)
     monkeypatch.delenv("HEALTHCHECKS_UUID", raising=False)
+    monkeypatch.delenv("HEALTHCHECKS_BASE_URL", raising=False)
     monkeypatch.delenv("GITHUB_TOKEN", raising=False)
 
     def repo_toml(slug):
@@ -156,20 +158,57 @@ def test_healthchecks_uuid_from_env(world, monkeypatch):
     assert {u for u, _, _ in world["pings"]} == {"env-uuid"}
 
 
-def test_healthchecks_unreachable_never_raises(monkeypatch, capsys):
-    monkeypatch.setattr(rp, "HEALTHCHECKS_BASE_URL", "http://127.0.0.1:9")  # nothing listens
-    REAL_PING("abc", "/fail", "body")
+def test_healthchecks_unreachable_never_raises(capsys):
+    REAL_PING("abc", "/fail", "body", "http://127.0.0.1:9")  # nothing listens
     assert "healthchecks ping failed (/fail)" in capsys.readouterr().err
 
 
 def test_healthchecks_unreachable_keeps_exit_code(world, monkeypatch):
-    monkeypatch.setattr(rp, "HEALTHCHECKS_BASE_URL", "http://127.0.0.1:9")
     monkeypatch.setattr(rp, "ping_healthchecks", REAL_PING)
     world["latest"] = {"o/a": "v1"}
     world["current"] = {"a": "v1"}
-    assert world["run"](["o/a"], 'healthchecks_uuid = "abc"\n') == 0
+    extra = 'healthchecks_uuid = "abc"\nhealthchecks_base_url = "http://127.0.0.1:9"\n'
+    assert world["run"](["o/a"], extra) == 0
     world["api_errors"] = {"o/a"}
-    assert world["run"](["o/a"], 'healthchecks_uuid = "abc"\n') == 1
+    assert world["run"](["o/a"], extra) == 1
+
+
+def test_healthchecks_target_defaults_when_keys_missing(world):
+    world["latest"] = {"o/a": "v1"}
+    world["current"] = {"a": "v1"}
+    assert world["run"](["o/a"], 'healthchecks_uuid = "abc"\n') == 0
+    assert set(world["ping_targets"]) == {(rp.HEALTHCHECKS_BASE_URL, rp.HEALTHCHECKS_MAX_BODY)}
+
+
+def test_healthchecks_target_from_config(world, monkeypatch):
+    monkeypatch.setenv("HEALTHCHECKS_BASE_URL", "https://env.example/ping")
+    world["latest"] = {"o/a": "v1"}
+    world["current"] = {"a": "v1"}
+    extra = ('healthchecks_uuid = "abc"\nhealthchecks_base_url = "https://hc.example/ping"\n'
+             'healthchecks_max_body = 10000\n')
+    assert world["run"](["o/a"], extra) == 0
+    assert set(world["ping_targets"]) == {("https://hc.example/ping", 10000)}
+
+
+def test_healthchecks_base_url_from_env_when_config_fails(world, monkeypatch):
+    monkeypatch.setenv("HEALTHCHECKS_UUID", "env-uuid")
+    monkeypatch.setenv("HEALTHCHECKS_BASE_URL", "https://env.example/ping")
+    assert world["run_raw"]("not toml [") == 1
+    assert world["ping_targets"] == [("https://env.example/ping", rp.HEALTHCHECKS_MAX_BODY)]
+
+
+@pytest.mark.parametrize("extra", ["healthchecks_max_body = 0\n", 'healthchecks_max_body = "10"\n',
+                                   "healthchecks_base_url = 1\n"])
+def test_bad_healthchecks_setting_is_a_config_error(world, capsys, extra):
+    assert world["run"](["o/a"], 'healthchecks_uuid = "abc"\n' + extra) == 1
+    assert "cannot load config" in capsys.readouterr().err
+    assert [(u, s) for u, s, _ in world["pings"]] == [("abc", "/fail")]
+
+
+def test_ping_url_with_custom_base(monkeypatch):
+    sent = _capture_urlopen(monkeypatch)
+    REAL_PING("abc", "/start", "", "https://hc.example/ping/", 10)
+    assert sent[0].full_url == "https://hc.example/ping/abc/start"
 
 
 def _http_404():
@@ -265,7 +304,7 @@ def test_real_sync_repo_survives_non_utf8_git_output(world, monkeypatch, capsys)
 
 
 def test_start_ping_failure_is_in_final_body(world, monkeypatch):
-    def ping(uuid, suffix="", body=""):
+    def ping(uuid, suffix="", body="", *_):
         if suffix == "/start":
             print("healthchecks ping failed (/start): timed out", file=sys.stderr)
         world["pings"].append((uuid, suffix, body))
@@ -328,7 +367,7 @@ def test_ping_without_uuid_does_nothing(monkeypatch):
 
 
 def test_tee_forwards_stream_attributes(world, monkeypatch):
-    def notify(bot_token, chat_id, slug, tag):
+    def notify(bot_token, chat_id, slug, tag, base_url=None):
         sys.stderr.isatty()
         sys.stdout.encoding
 
@@ -353,6 +392,18 @@ def test_notify_posts_send_message(monkeypatch):
     rp.notify("TOK", "42", "o/a", "v2")
     assert seen["url"] == "https://api.telegram.org/botTOK/sendMessage"
     assert b"chat_id=42" in seen["data"] and b"o%2Fa" in seen["data"]
+    rp.notify("TOK", "42", "o/a", "v2", "https://tg.example/")
+    assert seen["url"] == "https://tg.example/botTOK/sendMessage"
+
+
+def test_telegram_base_url_reaches_notify(world, monkeypatch):
+    urls = []
+    monkeypatch.setattr(rp, "notify", lambda *a: urls.append(a[4]))
+    world["latest"] = {"o/a": "v2", "o/b": "v2"}
+    assert world["run"](["o/a"], 'telegram_bot_token = "t"\ntelegram_chat_id = "c"\n') == 0
+    assert world["run"](["o/b"], 'telegram_bot_token = "t"\ntelegram_chat_id = "c"\n'
+                                 'telegram_base_url = "https://tg.example"\n') == 0
+    assert urls == [rp.TELEGRAM_BASE_URL, "https://tg.example"]
 
 
 def test_notify_surfaces_telegram_error_without_token(monkeypatch):
@@ -372,6 +423,12 @@ def _notify_error(monkeypatch, exc, token="SECRET"):
     with pytest.raises(RuntimeError) as exc_info:
         rp.notify(token, "42", "o/a", "v2")
     return str(exc_info.value)
+
+
+def test_notify_bad_base_url_does_not_leak_token():
+    with pytest.raises(RuntimeError) as exc:
+        rp.notify("SECRET", "42", "o/a", "v2", "api.telegram.org")
+    assert str(exc.value) == "Telegram request failed: ValueError"
 
 
 def test_notify_non_http_error_does_not_leak_token(monkeypatch):
