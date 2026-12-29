@@ -59,6 +59,7 @@ A real `config.toml` holds secrets and is gitignored.
 
 - **Telegram goes through stdlib `urllib`, not a library.** The alternative was keeping pyfangs and getting its `Bot.close()` call fixed. Rejected: a private SSH dependency for one POST, and `Bot.close()` can return 429, the likely cause of the "Flood control exceeded" alert on a sync that had worked (unconfirmed). Consequence: no retry and no flood-control handling.
 - **A failed Telegram notification is a warning, not a failure.** The sync itself worked. Consequence: a permanently broken notifier (revoked token, wrong chat ID) still gives a green run, and a missed notification is never retried because the next run sees the tag as current.
+- **`healthchecks_base_url` gets no scheme check, unlike `telegram_base_url`.** A scheme-less or `file://` address makes the ping warning print the check UUID. Accepted: it only reaches the local cron.log, and the UUID already sits in `config.toml` on the same host. Don't raise it as a review finding.
 
 ## Removed on purpose
 
