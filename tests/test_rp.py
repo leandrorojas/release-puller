@@ -425,10 +425,11 @@ def _notify_error(monkeypatch, exc, token="SECRET"):
     return str(exc_info.value)
 
 
-def test_notify_bad_base_url_does_not_leak_token():
+@pytest.mark.parametrize("base_url", ["api.telegram.org", "file:///tmp"])
+def test_notify_rejects_non_http_base_url_without_leaking_token(base_url):
     with pytest.raises(RuntimeError) as exc:
-        rp.notify("SECRET", "42", "o/a", "v2", "api.telegram.org")
-    assert str(exc.value) == "Telegram request failed: ValueError"
+        rp.notify("SECRET", "42", "o/a", "v2", base_url)
+    assert str(exc.value) == "telegram_base_url must start with http:// or https://"
 
 
 def test_notify_non_http_error_does_not_leak_token(monkeypatch):

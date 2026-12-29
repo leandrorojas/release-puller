@@ -106,6 +106,9 @@ def notify(bot_token: str, chat_id: str, slug: str, tag: str, base_url: str = TE
     Raises with Telegram's own error description. The message never quotes the
     request URL, because the bot token sits in it: other errors give their type only.
     """
+    # Other schemes (file://) put the request path, token included, into the error text.
+    if not base_url.lower().startswith(("http://", "https://")):
+        raise RuntimeError("telegram_base_url must start with http:// or https://")
     data = urllib.parse.urlencode(
         {"chat_id": chat_id, "text": f"[{slug}] new release synced: {tag}"}
     ).encode()
