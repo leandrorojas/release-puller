@@ -43,7 +43,7 @@ Design invariants:
 
 ## Configuration
 
-See `config.example.toml`. Top-level keys: `github_token` (falls back to the `GITHUB_TOKEN` env var; avoids the 60 req/hr unauthenticated limit), `telegram_bot_token`, `telegram_chat_id`, `healthchecks_uuid` (falls back to `HEALTHCHECKS_UUID`; the env var is the only source when the config itself fails to load). Each `[[repos]]` entry has `github = "owner/repo"`, `local_path` (`~` expanded), and optional `protocol`.
+See `config.example.toml`. Top-level keys: `github_token` (falls back to the `GITHUB_TOKEN` env var; avoids the 60 req/hr unauthenticated limit), `telegram_bot_token`, `telegram_chat_id`, `healthchecks_uuid` and `healthchecks_base_url` (fall back to `HEALTHCHECKS_UUID` and `HEALTHCHECKS_BASE_URL`; the env vars are the only source when the config itself fails to load), `healthchecks_max_body`, `telegram_base_url`. A missing address or limit keeps the default in `rp.py`, so a host whose config predates a key behaves as before. Each `[[repos]]` entry has `github = "owner/repo"`, `local_path` (`~` expanded), and optional `protocol`.
 
 A real `config.toml` holds secrets and is gitignored.
 

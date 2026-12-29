@@ -4,10 +4,18 @@
 # Optional: Telegram notifications on new releases
 # telegram_bot_token = "123456:ABC..."
 # telegram_chat_id = "987654321"
+# Optional: Telegram Bot API address (default: "https://api.telegram.org")
+# telegram_base_url = "https://api.telegram.org"
 
 # Optional: healthchecks.io check UUID (also accepted via HEALTHCHECKS_UUID env var).
 # Pings /start at the beginning and success or /fail at the end, with the run's output.
 # healthchecks_uuid = "your-check-uuid"
+# Optional: ping address of a self-hosted Healthchecks server, ending in /ping
+# (also accepted via HEALTHCHECKS_BASE_URL env var; default: "https://hc-ping.com").
+# healthchecks_base_url = "https://healthchecks.example.com/ping"
+# Optional: largest ping body in bytes; the tail of the output is kept (default: 100000).
+# Match the server's limit (PING_BODY_LIMIT on a self-hosted server).
+# healthchecks_max_body = 100000
 
 [[repos]]
 github = "owner/repo"

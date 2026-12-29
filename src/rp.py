@@ -12,6 +12,7 @@ import urllib.parse
 import urllib.request
 from pathlib import Path
 
+# Defaults for the config keys telegram_base_url, healthchecks_base_url, healthchecks_max_body.
 TELEGRAM_BASE_URL = "https://api.telegram.org"
 HEALTHCHECKS_BASE_URL = "https://hc-ping.com"
 # healthchecks.io keeps at most 100 kB of each ping body
@@ -99,7 +100,7 @@ def sync_repo(github_url: str, local_path: Path, tag: str) -> None:
     )
 
 
-def notify(bot_token: str, chat_id: str, slug: str, tag: str) -> None:
+def notify(bot_token: str, chat_id: str, slug: str, tag: str, base_url: str = TELEGRAM_BASE_URL) -> None:
     """Send a Telegram notification about a newly synced release.
 
     Raises with Telegram's own error description. The message never quotes the
@@ -108,7 +109,7 @@ def notify(bot_token: str, chat_id: str, slug: str, tag: str) -> None:
     data = urllib.parse.urlencode(
         {"chat_id": chat_id, "text": f"[{slug}] new release synced: {tag}"}
     ).encode()
-    req = urllib.request.Request(f"{TELEGRAM_BASE_URL}/bot{bot_token}/sendMessage", data=data)
+    req = urllib.request.Request(f"{base_url.rstrip('/')}/bot{bot_token}/sendMessage", data=data)
     try:
         with urllib.request.urlopen(req, timeout=30):
             pass
@@ -127,8 +128,14 @@ def notify(bot_token: str, chat_id: str, slug: str, tag: str) -> None:
     raise RuntimeError(message) from None
 
 
-def ping_healthchecks(uuid: str | None, suffix: str = "", body: str = "") -> None:
-    """Ping healthchecks.io, if a check is configured.
+def ping_healthchecks(
+    uuid: str | None,
+    suffix: str = "",
+    body: str = "",
+    base_url: str = HEALTHCHECKS_BASE_URL,
+    max_body: int = HEALTHCHECKS_MAX_BODY,
+) -> None:
+    """Ping a Healthchecks server (healthchecks.io or self-hosted), if a check is configured.
 
     Never raises: monitoring must not affect the run.
     """
@@ -136,9 +143,9 @@ def ping_healthchecks(uuid: str | None, suffix: str = "", body: str = "") -> Non
         return
     try:
         # Keep the tail (where the failure reason is) and never split a UTF-8 character.
-        tail = body.encode("utf-8", "replace")[-HEALTHCHECKS_MAX_BODY:]
+        tail = body.encode("utf-8", "replace")[-max_body:]
         data = tail.decode("utf-8", "ignore").encode("utf-8")
-        url = f"{HEALTHCHECKS_BASE_URL}/{uuid}{suffix}"
+        url = f"{base_url.rstrip('/')}/{uuid}{suffix}"
         with urllib.request.urlopen(urllib.request.Request(url, data=data), timeout=10):
             pass
     except Exception as e:
@@ -161,7 +168,14 @@ class _Tee:
         return getattr(self._stream, name)
 
 
-def sync_one(label: str, repo_cfg, token: str | None, bot_token: str | None, chat_id: str | None) -> bool:
+def sync_one(
+    label: str,
+    repo_cfg,
+    token: str | None,
+    bot_token: str | None,
+    chat_id: str | None,
+    telegram_url: str = TELEGRAM_BASE_URL,
+) -> bool:
     """Check one repo and sync it if there is a new release. Returns False on failure."""
     slug = repo_cfg.get("github") if isinstance(repo_cfg, dict) else None
     local = repo_cfg.get("local_path") if isinstance(repo_cfg, dict) else None
@@ -208,7 +222,7 @@ def sync_one(label: str, repo_cfg, token: str | None, bot_token: str | None, cha
 
     if bot_token and chat_id:
         try:
-            notify(bot_token, chat_id, slug, tag)
+            notify(bot_token, chat_id, slug, tag, telegram_url)
         except Exception as e:
             # A warning, not a failure: the sync itself worked. The line still
             # reaches cron.log and the healthchecks success body.
@@ -227,12 +241,13 @@ def run(config: dict) -> list[str]:
     token = config.get("github_token") or os.environ.get("GITHUB_TOKEN")
     bot_token = config.get("telegram_bot_token")
     chat_id = config.get("telegram_chat_id")
+    telegram_url = config.get("telegram_base_url") or TELEGRAM_BASE_URL
 
     failed: list[str] = []
     for repo_cfg in config["repos"]:
         label = str(repo_cfg.get("github", "?") if isinstance(repo_cfg, dict) else repo_cfg)
         try:
-            ok = sync_one(label, repo_cfg, token, bot_token, chat_id)
+            ok = sync_one(label, repo_cfg, token, bot_token, chat_id, telegram_url)
         except Exception as e:
             # e.g. git missing from PATH, permission errors
             print(f"[{label}] unexpected error: {type(e).__name__}: {e}", file=sys.stderr)
@@ -263,17 +278,27 @@ def main() -> None:
     # Under cron stdout is a file and block-buffered; keep it in order with stderr.
     sys.stdout.reconfigure(line_buffering=True)
 
-    # Until the config loads, only the env var can say where to report.
+    # Until the config loads, only the env vars can say where to report.
     hc_uuid = os.environ.get("HEALTHCHECKS_UUID")
+    hc_url = os.environ.get("HEALTHCHECKS_BASE_URL") or HEALTHCHECKS_BASE_URL
+    hc_max_body = HEALTHCHECKS_MAX_BODY
     try:
         config = load_config(args.config)
         hc_uuid = config.get("healthchecks_uuid") or hc_uuid
+        url = config.get("healthchecks_base_url") or hc_url
+        if not isinstance(url, str):
+            raise ValueError("healthchecks_base_url must be a string")
+        hc_url = url
+        max_body = config.get("healthchecks_max_body", hc_max_body)
+        if type(max_body) is not int or max_body <= 0:
+            raise ValueError("healthchecks_max_body must be a positive integer")
+        hc_max_body = max_body
         if not isinstance(config.get("repos"), list) or not config["repos"]:
             raise ValueError("no [[repos]] configured")
     except (OSError, ValueError) as e:  # ValueError covers TOML and UTF-8 decode errors
         message = f"error: cannot load config {args.config}: {e}"
         print(message, file=sys.stderr)
-        ping_healthchecks(hc_uuid, "/fail", message)
+        ping_healthchecks(hc_uuid, "/fail", message, hc_url, hc_max_body)
         sys.exit(1)
 
     # Record the run's output so it can be sent as the healthchecks ping body.
@@ -283,7 +308,7 @@ def main() -> None:
     ok = False
     crash = ""
     try:
-        ping_healthchecks(hc_uuid, "/start")
+        ping_healthchecks(hc_uuid, "/start", "", hc_url, hc_max_body)
         failed = run(config)
         if failed:
             print(f"failed: {', '.join(failed)}", file=sys.stderr)
@@ -293,7 +318,7 @@ def main() -> None:
         raise
     finally:
         sys.stdout, sys.stderr = stdout, stderr
-        ping_healthchecks(hc_uuid, "" if ok else "/fail", "".join(output) + crash)
+        ping_healthchecks(hc_uuid, "" if ok else "/fail", "".join(output) + crash, hc_url, hc_max_body)
     sys.exit(0 if ok else 1)
 
 if __name__ == "__main__":

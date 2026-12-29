@@ -38,6 +38,8 @@ Create a TOML config file (see `config.example.toml`):
 
 # Optional: healthchecks.io check UUID
 # healthchecks_uuid = "your-check-uuid"
+# healthchecks_base_url = "https://healthchecks.example.com/ping"  # self-hosted
+# healthchecks_max_body = 100000
 
 [[repos]]
 github = "owner/repo"
@@ -49,6 +51,9 @@ local_path = "/home/user/projects/repo"
 - `protocol` — `"https"` (default) or `"ssh"` per repo. SSH uses your SSH key; HTTPS uses the token.
 - `telegram_bot_token` / `telegram_chat_id` — when both are set, a Telegram message is sent after each new release is synced. Get a token from [@BotFather](https://t.me/BotFather).
 - `healthchecks_uuid` — also accepted via the `HEALTHCHECKS_UUID` environment variable. Create the check in the healthchecks.io dashboard first.
+- `healthchecks_base_url` — ping address of a self-hosted Healthchecks server, ending in `/ping`. Also accepted via the `HEALTHCHECKS_BASE_URL` environment variable, which is the only source when the config itself can't be loaded. Default: `https://hc-ping.com`.
+- `healthchecks_max_body` — largest ping body in bytes; longer output keeps its tail. Default: `100000` (healthchecks.io's limit). Set it to the server's `PING_BODY_LIMIT` when self-hosting.
+- `telegram_base_url` — Telegram Bot API address. Default: `https://api.telegram.org`.
 
 ## How It Works
 
@@ -75,7 +80,7 @@ The process exits `1` if the config can't be loaded or if **any** repo failed, a
 | Telegram notification failed | success, with a warning on stderr |
 | No repos configured | failure |
 
-If `healthchecks_uuid` is set, rp.py pings `https://hc-ping.com/<uuid>/start` when it starts. At the end it pings `/<uuid>` on success or `/<uuid>/fail` on failure, with the run's output as the body. If a ping fails, rp.py prints a warning and carries on. The exit code stays the same.
+If `healthchecks_uuid` is set, rp.py pings `<healthchecks_base_url>/<uuid>/start` when it starts. At the end it pings `/<uuid>` on success or `/<uuid>/fail` on failure, with the run's output as the body. If a ping fails, rp.py prints a warning and carries on. The exit code stays the same.
 
 A failed Telegram notification doesn't fail the run: the sync itself worked. The warning is in the success ping's body and in the log.
 
